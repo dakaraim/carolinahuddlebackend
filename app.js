@@ -7,6 +7,7 @@ dns.setServers(["8.8.8.8", "8.8.4.4"]);
 const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
+const Joi = require("joi");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -92,6 +93,16 @@ const players = [
     }
 ];
 
+// Joi validation for new Hall of Fame players
+const playerSchema = Joi.object({
+    name: Joi.string().trim().min(2).required(),
+    number: Joi.number().integer().min(0).max(99).required(),
+    position: Joi.string().trim().min(2).required(),
+    years: Joi.string().trim().required(),
+    description: Joi.string().trim().min(10).required(),
+    img_name: Joi.string().trim().required()
+});
+
 // API homepage
 app.get("/", (req, res) => {
     res.sendFile(__dirname + "/public/index.html");
@@ -100,6 +111,39 @@ app.get("/", (req, res) => {
 // Get all players
 app.get("/api/players", (req, res) => {
     res.json(players);
+});
+
+//POST request to add a Hall of Fame player
+app.post("/api/players", (req, res) => {
+
+    // Validate submitted player information using Joi
+    const { error, value } = playerSchema.validate(req.body);
+
+    // Return an error if validation fails
+    if (error) {
+        return res.status(400).json({
+            success: false,
+            message: error.details[0].message
+        });
+    }
+
+    //Create the new player with an automatic ID
+    const newPlayer = {
+        id: players.length > 0
+            ? Math.max(...players.map(player => player.id)) + 1
+            : 1,
+        ...value
+    };
+
+    //Add the player to the existing players array
+    players.push(newPlayer);
+
+    //Return a success response
+    res.status(201).json({
+        success: true,
+        message: "Player added successfully!",
+        player: newPlayer
+    });
 });
 
 // Get one player by ID
