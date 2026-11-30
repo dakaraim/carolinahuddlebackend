@@ -1,5 +1,4 @@
 
-mongoose.connect(process.env.MONGODB_URI)
 require("dotenv").config();
 
 const dns = require("dns");
@@ -94,7 +93,7 @@ const players = [
     }
 ];
 
-// Joi validation for new Hall of Fame players
+// Joi validation schema
 const playerSchema = Joi.object({
     name: Joi.string().trim().min(2).required(),
     number: Joi.number().integer().min(0).max(99).required(),
@@ -109,18 +108,17 @@ app.get("/", (req, res) => {
     res.sendFile(__dirname + "/public/index.html");
 });
 
-// Get all players
+// GET all players
 app.get("/api/players", (req, res) => {
     res.json(players);
 });
 
-//POST request to add a Hall of Fame player
+// POST - Add a Hall of Fame player
 app.post("/api/players", (req, res) => {
 
-    // Validate submitted player information using Joi
+    // Validate submitted player information
     const { error, value } = playerSchema.validate(req.body);
 
-    // Return an error if validation fails
     if (error) {
         return res.status(400).json({
             success: false,
@@ -128,7 +126,7 @@ app.post("/api/players", (req, res) => {
         });
     }
 
-    //Create the new player with an automatic ID
+    // Create the new player with an automatic ID
     const newPlayer = {
         id: players.length > 0
             ? Math.max(...players.map(player => player.id)) + 1
@@ -136,10 +134,10 @@ app.post("/api/players", (req, res) => {
         ...value
     };
 
-    //Add the player to the existing players array
+    // Add the player to the array
     players.push(newPlayer);
 
-    //Return a success response
+    // Return success response
     res.status(201).json({
         success: true,
         message: "Player added successfully!",
@@ -147,19 +145,23 @@ app.post("/api/players", (req, res) => {
     });
 });
 
-// Get one player by ID
+// GET one player by ID
 app.get("/api/players/:id", (req, res) => {
     const player = players.find(
         (item) => item.id === Number(req.params.id)
     );
 
     if (!player) {
-        return res.status(404).json({ message: "Player not found" });
+        return res.status(404).json({
+            success: false,
+            message: "Player not found"
+        });
     }
 
     res.json(player);
 });
 
+// PUT - Update a Hall of Fame player
 app.put("/api/players/:id", (req, res) => {
 
     // Find the player using their ID
@@ -173,6 +175,8 @@ app.put("/api/players/:id", (req, res) => {
             message: "Player not found"
         });
     }
+
+    // Validate updated player information
     const { error, value } = playerSchema.validate(req.body);
 
     if (error) {
@@ -182,14 +186,18 @@ app.put("/api/players/:id", (req, res) => {
         });
     }
 
+    // Update the player
     Object.assign(player, value);
 
-    // Return a success response with the updated player
+    // Return success response
     res.status(200).json({
         success: true,
         message: "Player updated successfully!",
         player: player
     });
+});
+
+// DELETE - Remove a Hall of Fame player
 app.delete("/api/players/:id", (req, res) => {
 
     // Find the player's position in the array
@@ -208,7 +216,7 @@ app.delete("/api/players/:id", (req, res) => {
     // Remove the player from the array
     const deletedPlayer = players.splice(playerIndex, 1)[0];
 
-    // Return a success response
+    // Return success response
     res.status(200).json({
         success: true,
         message: "Player deleted successfully!",
@@ -216,10 +224,16 @@ app.delete("/api/players/:id", (req, res) => {
     });
 });
 
-});
+// Connect to MongoDB and start server
+const MONGODB_URI = process.env.MONGODB_URI;
+
+if (!MONGODB_URI) {
+    console.error("MONGODB_URI is missing. Check your .env file or Render Environment Variables.");
+    process.exit(1);
+}
 
 mongoose
-    .connect(process.env.MONGODB_URI)
+    .connect(MONGODB_URI)
     .then(() => {
         console.log("Connected to MongoDB Atlas");
 
@@ -227,8 +241,7 @@ mongoose
             console.log(`Server running on port ${PORT}`);
         });
     })
-
     .catch((err) => {
         console.error("Could not connect to MongoDB:", err);
+        process.exit(1);
     });
-
