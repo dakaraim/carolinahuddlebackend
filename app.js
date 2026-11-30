@@ -217,8 +217,6 @@ app.delete("/api/players/:id", (req, res) => {
 
 });
 
-
-// Connect to MongoDB and start server
 mongoose
     .connect(process.env.MONGODB_URI)
     .then(() => {
@@ -228,7 +226,8 @@ mongoose
             console.log(`Server running on port ${PORT}`);
         });
     })
+
     .catch((err) => {
         console.error("Could not connect to MongoDB:", err);
-    });
+    }):
 
