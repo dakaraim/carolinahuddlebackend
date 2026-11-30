@@ -1,4 +1,5 @@
 
+mongoose.connect(process.env.MONGODB_URI)
 require("dotenv").config();
 
 const dns = require("dns");
