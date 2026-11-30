@@ -159,6 +159,65 @@ app.get("/api/players/:id", (req, res) => {
     res.json(player);
 });
 
+app.put("/api/players/:id", (req, res) => {
+
+    // Find the player using their ID
+    const player = players.find(
+        (item) => item.id === Number(req.params.id)
+    );
+
+    if (!player) {
+        return res.status(404).json({
+            success: false,
+            message: "Player not found"
+        });
+    }
+    const { error, value } = playerSchema.validate(req.body);
+
+    if (error) {
+        return res.status(400).json({
+            success: false,
+            message: error.details[0].message
+        });
+    }
+
+    Object.assign(player, value);
+
+    // Return a success response with the updated player
+    res.status(200).json({
+        success: true,
+        message: "Player updated successfully!",
+        player: player
+    });
+app.delete("/api/players/:id", (req, res) => {
+
+    // Find the player's position in the array
+    const playerIndex = players.findIndex(
+        (item) => item.id === Number(req.params.id)
+    );
+
+    // Return an error if the player does not exist
+    if (playerIndex === -1) {
+        return res.status(404).json({
+            success: false,
+            message: "Player not found"
+        });
+    }
+
+    // Remove the player from the array
+    const deletedPlayer = players.splice(playerIndex, 1)[0];
+
+    // Return a success response
+    res.status(200).json({
+        success: true,
+        message: "Player deleted successfully!",
+        player: deletedPlayer
+    });
+});
+
+});
+
+
 // Connect to MongoDB and start server
 mongoose
     .connect(process.env.MONGODB_URI)
