@@ -8,6 +8,9 @@ const express = require("express");
 const mongoose = require("mongoose");
 const cors = require("cors");
 const Joi = require("joi");
+const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -15,9 +18,59 @@ const PORT = process.env.PORT || 3001;
 // Middleware
 app.use(cors());
 app.use(express.json());
-app.use(express.static("public"));
+app.use(express.static(path.join(__dirname, "public")));
 
-// Carolina Huddle Hall of Fame player data
+// ========================================
+// IMAGE UPLOAD CONFIGURATION
+// ========================================
+
+// Create uploads folder if it doesn't exist
+const uploadFolder = path.join(__dirname, "public", "uploads");
+
+if (!fs.existsSync(uploadFolder)) {
+    fs.mkdirSync(uploadFolder, { recursive: true });
+}
+
+// Configure image storage
+const storage = multer.diskStorage({
+    destination: (req, file, cb) => {
+        cb(null, uploadFolder);
+    },
+
+    filename: (req, file, cb) => {
+        const uniqueName =
+            Date.now() + "-" +
+            Math.round(Math.random() * 1000000000);
+
+        cb(
+            null,
+            uniqueName + path.extname(file.originalname).toLowerCase()
+        );
+    }
+});
+
+// Only allow image files
+const fileFilter = (req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) {
+        cb(null, true);
+    } else {
+        cb(new Error("Only image files are allowed."));
+    }
+};
+
+// Configure Multer
+const upload = multer({
+    storage: storage,
+    fileFilter: fileFilter,
+    limits: {
+        fileSize: 5 * 1024 * 1024
+    }
+});
+
+// ========================================
+// CAROLINA HUDDLE HALL OF FAME PLAYER DATA
+// ========================================
+
 const players = [
     {
         id: 1,
@@ -93,7 +146,10 @@ const players = [
     }
 ];
 
-// Joi validation schema
+// ========================================
+// JOI VALIDATION
+// ========================================
+
 const playerSchema = Joi.object({
     name: Joi.string().trim().min(2).required(),
     number: Joi.number().integer().min(0).max(99).required(),
@@ -103,21 +159,38 @@ const playerSchema = Joi.object({
     img_name: Joi.string().trim().required()
 });
 
-// API homepage
+// ========================================
+// API HOMEPAGE
+// ========================================
+
 app.get("/", (req, res) => {
-    res.sendFile(__dirname + "/public/index.html");
+    res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
-// GET all players
+// ========================================
+// GET ALL PLAYERS
+// ========================================
+
 app.get("/api/players", (req, res) => {
     res.json(players);
 });
 
-// POST - Add a Hall of Fame player
-app.post("/api/players", (req, res) => {
+// ========================================
+// POST - ADD A HALL OF FAME PLAYER
+// ========================================
+
+app.post("/api/players", upload.single("image"), (req, res) => {
+
+    // Use uploaded image path or existing image path
+    const imageName = req.file
+        ? "uploads/" + req.file.filename
+        : req.body.img_name;
 
     // Validate submitted player information
-    const { error, value } = playerSchema.validate(req.body);
+    const { error, value } = playerSchema.validate({
+        ...req.body,
+        img_name: imageName
+    });
 
     if (error) {
         return res.status(400).json({
@@ -145,10 +218,13 @@ app.post("/api/players", (req, res) => {
     });
 });
 
-// GET one player by ID
+// ========================================
+// GET ONE PLAYER BY ID
+// ========================================
+
 app.get("/api/players/:id", (req, res) => {
     const player = players.find(
-        (item) => item.id === Number(req.params.id)
+        item => item.id === Number(req.params.id)
     );
 
     if (!player) {
@@ -161,12 +237,15 @@ app.get("/api/players/:id", (req, res) => {
     res.json(player);
 });
 
-// PUT - Update a Hall of Fame player
-app.put("/api/players/:id", (req, res) => {
+// ========================================
+// PUT - UPDATE A HALL OF FAME PLAYER
+// ========================================
+
+app.put("/api/players/:id", upload.single("image"), (req, res) => {
 
     // Find the player using their ID
     const player = players.find(
-        (item) => item.id === Number(req.params.id)
+        item => item.id === Number(req.params.id)
     );
 
     if (!player) {
@@ -176,8 +255,16 @@ app.put("/api/players/:id", (req, res) => {
         });
     }
 
+    // Keep the existing image unless a new one is uploaded
+    const imageName = req.file
+        ? "uploads/" + req.file.filename
+        : (req.body.img_name || player.img_name);
+
     // Validate updated player information
-    const { error, value } = playerSchema.validate(req.body);
+    const { error, value } = playerSchema.validate({
+        ...req.body,
+        img_name: imageName
+    });
 
     if (error) {
         return res.status(400).json({
@@ -197,15 +284,17 @@ app.put("/api/players/:id", (req, res) => {
     });
 });
 
-// DELETE - Remove a Hall of Fame player
+// ========================================
+// DELETE - REMOVE A HALL OF FAME PLAYER
+// ========================================
+
 app.delete("/api/players/:id", (req, res) => {
 
     // Find the player's position in the array
     const playerIndex = players.findIndex(
-        (item) => item.id === Number(req.params.id)
+        item => item.id === Number(req.params.id)
     );
 
-    // Return an error if the player does not exist
     if (playerIndex === -1) {
         return res.status(404).json({
             success: false,
@@ -224,11 +313,40 @@ app.delete("/api/players/:id", (req, res) => {
     });
 });
 
-// Connect to MongoDB and start server
+// ========================================
+// MULTER ERROR HANDLING
+// ========================================
+
+app.use((err, req, res, next) => {
+    if (err instanceof multer.MulterError) {
+        return res.status(400).json({
+            success: false,
+            message: err.code === "LIMIT_FILE_SIZE"
+                ? "Image must be 5 MB or smaller."
+                : err.message
+        });
+    }
+
+    if (err) {
+        return res.status(400).json({
+            success: false,
+            message: err.message
+        });
+    }
+
+    next();
+});
+
+// ========================================
+// CONNECT TO MONGODB AND START SERVER
+// ========================================
+
 const MONGODB_URI = process.env.MONGODB_URI;
 
 if (!MONGODB_URI) {
-    console.error("MONGODB_URI is missing. Check your .env file or Render Environment Variables.");
+    console.error(
+        "MONGODB_URI is missing. Check your .env file or Render Environment Variables."
+    );
     process.exit(1);
 }
 
@@ -241,7 +359,8 @@ mongoose
             console.log(`Server running on port ${PORT}`);
         });
     })
-    .catch((err) => {
+    .catch(err => {
         console.error("Could not connect to MongoDB:", err);
         process.exit(1);
     });
+
