@@ -15,7 +15,10 @@ const fs = require("fs");
 const app = express();
 const PORT = process.env.PORT || 3001;
 
-// Middleware
+// ========================================
+// MIDDLEWARE
+// ========================================
+
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, "public")));
@@ -24,14 +27,12 @@ app.use(express.static(path.join(__dirname, "public")));
 // IMAGE UPLOAD CONFIGURATION
 // ========================================
 
-// Create uploads folder if it doesn't exist
 const uploadFolder = path.join(__dirname, "public", "uploads");
 
 if (!fs.existsSync(uploadFolder)) {
     fs.mkdirSync(uploadFolder, { recursive: true });
 }
 
-// Configure image storage
 const storage = multer.diskStorage({
     destination: (req, file, cb) => {
         cb(null, uploadFolder);
@@ -68,10 +69,80 @@ const upload = multer({
 });
 
 // ========================================
-// CAROLINA HUDDLE HALL OF FAME PLAYER DATA
+// MONGODB PLAYER SCHEMA
 // ========================================
 
-const players = [
+const playerMongoSchema = new mongoose.Schema({
+    id: {
+        type: Number,
+        required: true,
+        unique: true
+    },
+
+    name: {
+        type: String,
+        required: true,
+        trim: true
+    },
+
+    number: {
+        type: Number,
+        required: true,
+        min: 0,
+        max: 99
+    },
+
+    position: {
+        type: String,
+        required: true,
+        trim: true
+    },
+
+    years: {
+        type: String,
+        required: true,
+        trim: true
+    },
+
+    description: {
+        type: String,
+        required: true,
+        trim: true
+    },
+
+    img_name: {
+        type: String,
+        required: true,
+        trim: true
+    }
+
+}, {
+    timestamps: true
+});
+
+// Create Player model
+const Player = mongoose.model("Player", playerMongoSchema);
+
+// ========================================
+// MONGODB COUNTER MODEL
+// ========================================
+
+const counterSchema = new mongoose.Schema({
+    _id: String,
+
+    seq: {
+        type: Number,
+        default: 0
+    }
+});
+
+const Counter = mongoose.model("Counter", counterSchema);
+
+// ========================================
+// INITIAL HALL OF FAME PLAYERS
+// ========================================
+
+const initialPlayers = [
     {
         id: 1,
         name: "Steve Smith Sr.",
@@ -152,12 +223,56 @@ const players = [
 
 const playerSchema = Joi.object({
     name: Joi.string().trim().min(2).required(),
+
     number: Joi.number().integer().min(0).max(99).required(),
+
     position: Joi.string().trim().min(2).required(),
+
     years: Joi.string().trim().required(),
+
     description: Joi.string().trim().min(10).required(),
+
     img_name: Joi.string().trim().required()
 });
+
+// ========================================
+// IMAGE CLEANUP FUNCTION
+// ========================================
+
+const deleteUploadedImage = async (imageName) => {
+    if (!imageName || !imageName.startsWith("uploads/")) {
+        return;
+    }
+
+    const filename = path.basename(imageName);
+    const imagePath = path.join(uploadFolder, filename);
+
+    try {
+        await fs.promises.unlink(imagePath);
+    } catch (err) {
+        if (err.code !== "ENOENT") {
+            throw err;
+        }
+    }
+};
+
+// ========================================
+// AUTOMATIC PLAYER ID
+// ========================================
+
+const getNextPlayerId = async () => {
+    const counter = await Counter.findOneAndUpdate(
+        { _id: "players" },
+        { $inc: { seq: 1 } },
+        {
+            new: true,
+            upsert: true,
+            setDefaultsOnInsert: true
+        }
+    );
+
+    return counter.seq;
+};
 
 // ========================================
 // API HOMEPAGE
@@ -168,149 +283,238 @@ app.get("/", (req, res) => {
 });
 
 // ========================================
-// GET ALL PLAYERS
+// GET ALL PLAYERS FROM MONGODB
 // ========================================
 
-app.get("/api/players", (req, res) => {
-    res.json(players);
+app.get("/api/players", async (req, res) => {
+    try {
+        const players = await Player.find().sort({ id: 1 });
+
+        res.json(players);
+
+    } catch (err) {
+        console.error("GET players error:", err);
+
+        res.status(500).json({
+            success: false,
+            message: "Could not retrieve players."
+        });
+    }
 });
 
 // ========================================
 // POST - ADD A HALL OF FAME PLAYER
 // ========================================
 
-app.post("/api/players", upload.single("image"), (req, res) => {
+app.post("/api/players", upload.single("image"), async (req, res) => {
+    let imageName;
 
-    // Use uploaded image path or existing image path
-    const imageName = req.file
-        ? "uploads/" + req.file.filename
-        : req.body.img_name;
+    try {
+        imageName = req.file
+            ? "uploads/" + req.file.filename
+            : req.body.img_name;
 
-    // Validate submitted player information
-    const { error, value } = playerSchema.validate({
-        ...req.body,
-        img_name: imageName
-    });
+        // Validate submitted information
+        const value = await playerSchema.validateAsync({
+            ...req.body,
+            img_name: imageName
+        });
 
-    if (error) {
-        return res.status(400).json({
+        // Generate automatic numeric ID
+        const newId = await getNextPlayerId();
+
+        // Save new player to MongoDB
+        const newPlayer = await Player.create({
+            id: newId,
+            ...value
+        });
+
+        res.status(201).json({
+            success: true,
+            message: "Player added successfully!",
+            player: newPlayer
+        });
+
+    } catch (err) {
+        if (req.file && imageName) {
+            await deleteUploadedImage(imageName).catch(console.error);
+        }
+
+        if (err.isJoi) {
+            return res.status(400).json({
+                success: false,
+                message: err.details[0].message
+            });
+        }
+
+        console.error("POST player error:", err);
+
+        res.status(500).json({
             success: false,
-            message: error.details[0].message
+            message: "Could not add player."
         });
     }
-
-    // Create the new player with an automatic ID
-    const newPlayer = {
-        id: players.length > 0
-            ? Math.max(...players.map(player => player.id)) + 1
-            : 1,
-        ...value
-    };
-
-    // Add the player to the array
-    players.push(newPlayer);
-
-    // Return success response
-    res.status(201).json({
-        success: true,
-        message: "Player added successfully!",
-        player: newPlayer
-    });
 });
 
 // ========================================
 // GET ONE PLAYER BY ID
 // ========================================
 
-app.get("/api/players/:id", (req, res) => {
-    const player = players.find(
-        item => item.id === Number(req.params.id)
-    );
+app.get("/api/players/:id", async (req, res) => {
+    try {
+        const playerId = Number(req.params.id);
 
-    if (!player) {
-        return res.status(404).json({
+        if (!Number.isInteger(playerId) || playerId < 1) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid player ID."
+            });
+        }
+
+        const player = await Player.findOne({ id: playerId });
+
+        if (!player) {
+            return res.status(404).json({
+                success: false,
+                message: "Player not found."
+            });
+        }
+
+        res.json(player);
+
+    } catch (err) {
+        console.error("GET single player error:", err);
+
+        res.status(500).json({
             success: false,
-            message: "Player not found"
+            message: "Could not retrieve player."
         });
     }
-
-    res.json(player);
 });
 
 // ========================================
 // PUT - UPDATE A HALL OF FAME PLAYER
 // ========================================
 
-app.put("/api/players/:id", upload.single("image"), (req, res) => {
+app.put("/api/players/:id", upload.single("image"), async (req, res) => {
+    let imageName;
 
-    // Find the player using their ID
-    const player = players.find(
-        item => item.id === Number(req.params.id)
-    );
+    try {
+        const playerId = Number(req.params.id);
 
-    if (!player) {
-        return res.status(404).json({
+        if (!Number.isInteger(playerId) || playerId < 1) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid player ID."
+            });
+        }
+
+        // Find existing player in MongoDB
+        const player = await Player.findOne({ id: playerId });
+
+        if (!player) {
+            return res.status(404).json({
+                success: false,
+                message: "Player not found."
+            });
+        }
+
+        // Remember original image
+        const oldImageName = player.img_name;
+
+        // Use uploaded image or keep existing image
+        imageName = req.file
+            ? "uploads/" + req.file.filename
+            : (req.body.img_name || oldImageName);
+
+        // Validate updated information
+        const value = await playerSchema.validateAsync({
+            ...req.body,
+            img_name: imageName
+        });
+
+        // Update player document
+        Object.assign(player, value);
+
+        await player.save();
+
+        // Delete previous uploaded image after successful update
+        if (req.file && oldImageName !== imageName) {
+            await deleteUploadedImage(oldImageName).catch(console.error);
+        }
+
+        res.status(200).json({
+            success: true,
+            message: "Player updated successfully!",
+            player: player
+        });
+
+    } catch (err) {
+        // Clean up new image if update fails
+        if (req.file && imageName) {
+            await deleteUploadedImage(imageName).catch(console.error);
+        }
+
+        if (err.isJoi) {
+            return res.status(400).json({
+                success: false,
+                message: err.details[0].message
+            });
+        }
+
+        console.error("PUT player error:", err);
+
+        res.status(500).json({
             success: false,
-            message: "Player not found"
+            message: "Could not update player."
         });
     }
-
-    // Keep the existing image unless a new one is uploaded
-    const imageName = req.file
-        ? "uploads/" + req.file.filename
-        : (req.body.img_name || player.img_name);
-
-    // Validate updated player information
-    const { error, value } = playerSchema.validate({
-        ...req.body,
-        img_name: imageName
-    });
-
-    if (error) {
-        return res.status(400).json({
-            success: false,
-            message: error.details[0].message
-        });
-    }
-
-    // Update the player
-    Object.assign(player, value);
-
-    // Return success response
-    res.status(200).json({
-        success: true,
-        message: "Player updated successfully!",
-        player: player
-    });
 });
 
 // ========================================
 // DELETE - REMOVE A HALL OF FAME PLAYER
 // ========================================
 
-app.delete("/api/players/:id", (req, res) => {
+app.delete("/api/players/:id", async (req, res) => {
+    try {
+        const playerId = Number(req.params.id);
 
-    // Find the player's position in the array
-    const playerIndex = players.findIndex(
-        item => item.id === Number(req.params.id)
-    );
+        if (!Number.isInteger(playerId) || playerId < 1) {
+            return res.status(400).json({
+                success: false,
+                message: "Invalid player ID."
+            });
+        }
 
-    if (playerIndex === -1) {
-        return res.status(404).json({
+        // Delete player from MongoDB
+        const deletedPlayer = await Player.findOneAndDelete({
+            id: playerId
+        });
+
+        if (!deletedPlayer) {
+            return res.status(404).json({
+                success: false,
+                message: "Player not found."
+            });
+        }
+
+        // Remove associated uploaded image
+        await deleteUploadedImage(deletedPlayer.img_name);
+
+        res.status(200).json({
+            success: true,
+            message: "Player deleted successfully!",
+            player: deletedPlayer
+        });
+
+    } catch (err) {
+        console.error("DELETE player error:", err);
+
+        res.status(500).json({
             success: false,
-            message: "Player not found"
+            message: "Could not delete player."
         });
     }
-
-    // Remove the player from the array
-    const deletedPlayer = players.splice(playerIndex, 1)[0];
-
-    // Return success response
-    res.status(200).json({
-        success: true,
-        message: "Player deleted successfully!",
-        player: deletedPlayer
-    });
 });
 
 // ========================================
@@ -338,6 +542,42 @@ app.use((err, req, res, next) => {
 });
 
 // ========================================
+// INITIALIZE MONGODB DATA
+// ========================================
+
+const initializeDatabase = async () => {
+    // Check whether players already exist
+    const playerCount = await Player.countDocuments();
+
+    // Add original players only if collection is empty
+    if (playerCount === 0) {
+        await Player.insertMany(initialPlayers);
+
+        console.log("Initial Hall of Fame players added to MongoDB.");
+    }
+
+    // Find highest existing player ID
+    const highestPlayer = await Player.findOne()
+        .sort({ id: -1 })
+        .select("id");
+
+    const highestId = highestPlayer ? highestPlayer.id : 0;
+
+    // Initialize or update numeric ID counter
+    const existingCounter = await Counter.findById("players");
+
+    if (!existingCounter) {
+        await Counter.create({
+            _id: "players",
+            seq: highestId
+        });
+    } else if (existingCounter.seq < highestId) {
+        existingCounter.seq = highestId;
+        await existingCounter.save();
+    }
+};
+
+// ========================================
 // CONNECT TO MONGODB AND START SERVER
 // ========================================
 
@@ -347,13 +587,18 @@ if (!MONGODB_URI) {
     console.error(
         "MONGODB_URI is missing. Check your .env file or Render Environment Variables."
     );
+
     process.exit(1);
 }
 
 mongoose
     .connect(MONGODB_URI)
-    .then(() => {
+    .then(async () => {
         console.log("Connected to MongoDB Atlas");
+
+        await initializeDatabase();
+
+        console.log("MongoDB database initialized.");
 
         app.listen(PORT, () => {
             console.log(`Server running on port ${PORT}`);
@@ -363,4 +608,3 @@ mongoose
         console.error("Could not connect to MongoDB:", err);
         process.exit(1);
     });
-
